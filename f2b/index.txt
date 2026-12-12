@@ -1,0 +1,6 @@
+# name|short|detail|logpath|port
+wordpress-login|WordPress: вход и XML-RPC|Ловит POST-запросы к /wp-login.php и /xmlrpc.php — типичный брутфорс паролей WordPress. Нужен access-лог веб-сервера (nginx/Apache, combined).|/var/log/nginx/access.log|http,https
+nextcloud-auth|Nextcloud: неудачный вход|Ловит строки "Login failed" и "Bruteforce attempt" в nextcloud.log (JSON). Укажите фактический путь к логу Nextcloud.|/var/log/nextcloud/nextcloud.log|http,https
+caddy-auth|Caddy: ответы 401/403|Ловит запросы с кодом 401/403 в JSON-логе Caddy — защита админок и API за Caddy.|/var/log/caddy/access.log|http,https
+gitea-auth|Gitea: неудачная аутентификация|Ловит "Failed authentication ... from IP" в логе Gitea. Подходит для Gitea и Forgejo.|/var/log/gitea/gitea.log|http,https
+vaultwarden-auth|Vaultwarden: неверный пароль|Ловит "Username or password is incorrect. IP: ..." в логе Vaultwarden.|/var/log/vaultwarden/vaultwarden.log|http,https

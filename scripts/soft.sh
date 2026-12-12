@@ -4,7 +4,8 @@
 #
 # Что делает:
 #   - определяет пакетный менеджер (apt / yum / dnf);
-#   - обновляет список пакетов и ставит программы из списка PROGRAMS.
+#   - обновляет список пакетов и ставит программы из набора PROGRAMS
+#     либо из списка, введённого вручную.
 #
 # Настройки:
 #   PROGRAMS=(...) — список устанавливаемых программ (ниже в файле).
@@ -12,41 +13,30 @@
 #
 # Требования: bash; права root (установка пакетов), доступ в интернет/репозитории.
 #
+# Подключение: lib.sh — общая палитра, оформление меню и помощники.
+#
 # Автор: Urdin-at <urdin@yandex.ru>
 # Версия: 1.0
 # =============================================================================
-# ─────────────── Единое оформление (общий стиль) ───────────────
-RED=$'\033[0;31m'
-GREEN=$'\033[0;32m'
-YELLOW=$'\033[1;33m'
-# shellcheck disable=SC2034  # BLUE входит в единую палитру всех скриптов
-BLUE=$'\033[0;34m'
-CYAN=$'\033[0;36m'
-BOLD=$'\033[1m'
-NC=$'\033[0m'
-
-ui_title() {
-    clear 2>/dev/null || true
-    printf '%s\n' "${CYAN}══════════════════════════════════════════════════════${NC}"
-    printf '%s\n' "${BOLD}${YELLOW}  $*${NC}"
-    printf '%s\n' "${CYAN}══════════════════════════════════════════════════════${NC}"
-}
-
-ui_item()  { printf ' %s\n' "${GREEN}$1)${NC} $2"; }
-ui_ask()   { printf '%s' "${GREEN}Выберите пункт [0-$1]: ${NC}"; }
-ui_pause() { printf '\n%s' "${YELLOW}Нажмите Enter для продолжения...${NC}"; read -r _ || true; }
-ui_ok()    { printf '%s\n' "${GREEN}$*${NC}"; }
-ui_err()   { printf '%s\n' "${RED}$*${NC}"; }
-ui_warn()  { printf '%s\n' "${YELLOW}$*${NC}"; }
-ui_info()  { printf '%s\n' "${CYAN}$*${NC}"; }
+# ─────────────── Общая библиотека (lib.sh) ───────────────
+# Палитра, функции ui_*, подтверждения и общие помощники — в lib.sh рядом
+# со скриптом. Так оформление и поведение меню правятся в одном месте.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+if [[ ! -r "$SCRIPT_DIR/lib.sh" ]]; then
+    printf 'Ошибка: рядом со скриптом нет lib.sh (%s)\n' "${SCRIPT_DIR:-?}" >&2
+    printf 'Запускайте через scr.sh или из каталога scripts/.\n' >&2
+    exit 1
+fi
+# shellcheck source=lib.sh
+. "$SCRIPT_DIR/lib.sh"
 
 # Описание скрипта
 ui_title "УСТАНОВКА ПРОГРАММ"
 ui_info "Скрипт для установки программ на Linux системы"
 ui_info "Скрипт автоматически определяет тип пакетного менеджера"
 ui_info "(apt, yum или dnf) и устанавливает набор программ из списка."
-ui_info "Список программ: curl, mc, ncdu, htop."
-echo
+ui_info "Список программ: curl, mc, ncdu, htop, bat, ripgrep, btop."
+ui_pause
 
 # Список программ для установки
 PROGRAMS=("curl" "mc" "ncdu" "htop" "bat" "ripgrep" "btop")
@@ -66,19 +56,59 @@ else
     exit 1
 fi
 
-# Обновление списка пакетов
-ui_info "Обновление списка пакетов..."
-"${UPDATE_CMD[@]}"
+install_packages() {
+    local -a pkgs=("$@")
 
-# Установка программ из списка
-for PROGRAM in "${PROGRAMS[@]}"; do
-    ui_info "Установка $PROGRAM..."
-    if "${INSTALL_CMD[@]}" "$PROGRAM"; then
-        ui_ok "$PROGRAM успешно установлен."
-    else
-        ui_err "Ошибка при установке $PROGRAM."
-    fi
+    ui_info "Обновление списка пакетов..."
+    "${UPDATE_CMD[@]}"
+
+    for PROGRAM in "${pkgs[@]}"; do
+        ui_info "Установка $PROGRAM..."
+        if "${INSTALL_CMD[@]}" "$PROGRAM"; then
+            ui_ok "$PROGRAM успешно установлен."
+        else
+            ui_err "Ошибка при установке $PROGRAM."
+        fi
+    done
+
+    echo
+    ui_ok "Установка завершена."
+}
+
+while true; do
+    ui_title "УСТАНОВКА ПРОГРАММ"
+    ui_item 1 "Установить набор"
+    ui_item 2 "Добавить свой список"
+    printf '\n'
+    ui_item 0 "Выход"
+    echo
+    ui_ask 2
+    read -r choice
+
+    case "$choice" in
+        1)
+            install_packages "${PROGRAMS[@]}"
+            ui_pause
+            ;;
+        2)
+            clear 2>/dev/null || true
+            ui_info "Введите пакеты через пробел:"
+            read -r custom
+            if [[ -z "${custom// /}" ]]; then
+                ui_err "Список пуст."
+            else
+                read -ra custom_arr <<< "$custom"
+                install_packages "${custom_arr[@]}"
+            fi
+            ui_pause
+            ;;
+        0)
+            clear 2>/dev/null || true
+            ui_ok "Выход."
+            exit 0
+            ;;
+        *)
+            ui_err "Неверный выбор."
+            ;;
+    esac
 done
-
-echo
-ui_ok "Установка завершена."

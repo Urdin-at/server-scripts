@@ -15,33 +15,22 @@
 #
 # Требования: bash; mysql/mysqldump; права на запись в каталог копий и crontab.
 #
+# Подключение: lib.sh — общая палитра, оформление меню и помощники.
+#
 # Автор: Urdin-at <urdin@yandex.ru>
 # Версия: 1.0
 # =============================================================================
-# ─────────────── Единое оформление (общий стиль) ───────────────
-RED=$'\033[0;31m'
-GREEN=$'\033[0;32m'
-YELLOW=$'\033[1;33m'
-# shellcheck disable=SC2034  # цвет зарезервирован для расширения оформления
-BLUE=$'\033[0;34m'
-CYAN=$'\033[0;36m'
-BOLD=$'\033[1m'
-NC=$'\033[0m'
-
-ui_title() {
-    clear 2>/dev/null || true
-    printf '%s\n' "${CYAN}══════════════════════════════════════════════════════${NC}"
-    printf '%s\n' "${BOLD}${YELLOW}  $*${NC}"
-    printf '%s\n' "${CYAN}══════════════════════════════════════════════════════${NC}"
-}
-
-ui_item()  { printf ' %s\n' "${GREEN}$1)${NC} $2"; }
-ui_ask()   { printf '%s' "${GREEN}Выберите пункт [0-$1]: ${NC}"; }
-ui_pause() { printf '\n%s' "${YELLOW}Нажмите Enter для продолжения...${NC}"; read -r _ || true; }
-ui_ok()    { printf '%s\n' "${GREEN}$*${NC}"; }
-ui_err()   { printf '%s\n' "${RED}$*${NC}"; }
-ui_warn()  { printf '%s\n' "${YELLOW}$*${NC}"; }
-ui_info()  { printf '%s\n' "${CYAN}$*${NC}"; }
+# ─────────────── Общая библиотека (lib.sh) ───────────────
+# Палитра, функции ui_*, подтверждения и общие помощники — в lib.sh рядом
+# со скриптом. Так оформление и поведение меню правятся в одном месте.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+if [[ ! -r "$SCRIPT_DIR/lib.sh" ]]; then
+    printf 'Ошибка: рядом со скриптом нет lib.sh (%s)\n' "${SCRIPT_DIR:-?}" >&2
+    printf 'Запускайте через scr.sh или из каталога scripts/.\n' >&2
+    exit 1
+fi
+# shellcheck source=lib.sh
+. "$SCRIPT_DIR/lib.sh"
 
 # Путь к лог-файлу
 LOG_FILE="/var/log/mysql_backup.log"
