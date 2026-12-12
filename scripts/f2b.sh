@@ -8,9 +8,10 @@
 #   - работает с фильтрами: стандартные, дополнительные (с веб-сервера), включённые;
 #   - перезапускает сервис и показывает статистику по jail'ам.
 #
-# Настройки (в начале файла):
-#   WEB_SERVER  — адрес сервера с конфигами. Стоит ЗАГЛУШКА https://example.com —
-#                 замените на свой домен.
+# Настройки:
+#   Адрес каталога со скриптами передаёт загрузчик scr.sh (SCR_SERVER_URL).
+#   При ручном запуске задайте переменную окружения:
+#       SCR_SERVER_URL=https://ваш-домен/scripts ./f2b.sh
 #
 # Требования: bash, curl; права root; fail2ban (устанавливается по выбору).
 #
@@ -32,7 +33,7 @@ fi
 . "$SCRIPT_DIR/lib.sh"
 
 # ─────────────── Конфигурация ───────────────
-WEB_SERVER="https://example.com"      # ЗАГЛУШКА: адрес вашего веб-сервера
+WEB_SERVER="${SCR_SERVER_URL:-}"      # адрес каталога скриптов: передаёт scr.sh
 EXTRA_FILTER_PATH="/f2b"              # Подпапка с дополнительными фильтрами и индексом
 F2B_FILTER_DIR="/etc/fail2ban/filter.d"
 F2B_JAIL_DIR="/etc/fail2ban/jail.d"
@@ -245,7 +246,14 @@ load_extra_index() {
 
     XF_NAME=(); XF_SHORT=(); XF_DETAIL=(); XF_LOG=(); XF_PORT=()
 
+    if [[ -z "$WEB_SERVER" ]]; then
+        ui_warn "Адрес каталога скриптов не задан."
+        ui_info "Запускайте через scr.sh или задайте SCR_SERVER_URL."
+        return 1
+    fi
+
     if ! data=$(curl -fsS --max-time 10 "$WEB_SERVER$EXTRA_FILTER_PATH/index.txt" 2>/dev/null); then
+        ui_err "Не удалось получить список фильтров: $WEB_SERVER$EXTRA_FILTER_PATH/index.txt"
         return 1
     fi
 
@@ -386,7 +394,7 @@ enable_filter() {
 
         if [[ ! -f "$file" ]]; then
             if ! curl -fsS --max-time 10 "$WEB_SERVER$EXTRA_FILTER_PATH/$name.conf" -o "$file"; then
-                ui_err "Не удалось скачать фильтр $name"
+                ui_err "Не удалось скачать фильтр: $WEB_SERVER$EXTRA_FILTER_PATH/$name.conf"
                 rm -f "$file"
                 return 1
             fi
@@ -396,7 +404,7 @@ enable_filter() {
     fi
 
     printf '%s' "${GREEN}Путь к логу [$logpath]: ${NC}"
-    read -r ans
+    read_line ans
     [[ -n "$ans" ]] && logpath="$ans"
 
     if [[ -z "$logpath" ]]; then
@@ -449,7 +457,7 @@ filters_menu() {
     while true; do
         ui_title "РАБОТА С ФИЛЬТРАМИ"
         printf ' Стандартные — из комплекта fail2ban.\n'
-        printf ' Дополнительные — скачиваются с веб-сервера.\n\n'
+        printf ' Дополнительные — готовые фильтры из папки f2b каталога скриптов.\n\n'
         ui_item 1 "Стандартные фильтры"
         ui_item 2 "Дополнительные фильтры"
         ui_item 3 "Включённые фильтры"
@@ -458,7 +466,7 @@ filters_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 4
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1) filters_list standard ;;
@@ -497,7 +505,7 @@ enabled_filters_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask ${#jails[@]}
-        read -r choice
+        read_line choice
 
         [[ "$choice" == "0" ]] && return 0
         [[ "$choice" =~ ^[0-9]+$ ]] || { ui_err "Неверный выбор"; sleep 1; continue; }
@@ -531,7 +539,7 @@ filter_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 2
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1) enable_filter "$name" "$source"; ui_pause ;;
@@ -551,7 +559,7 @@ filters_list() {
         mapfile -t names < <(standard_filter_names)
     else
         if (( ${#XF_NAME[@]} == 0 )); then
-            load_extra_index || { ui_err "Индекс дополнительных фильтров недоступен"; return 1; }
+            load_extra_index || return 1
         fi
         names=("${XF_NAME[@]}")
     fi
@@ -587,7 +595,7 @@ filters_list() {
         printf '\n'
         ui_item 0 "Выход"
         printf '%s' "${GREEN}Выберите пункт [0-9] (Enter — далее): ${NC}"
-        read -r choice
+        read_line choice
 
         # Enter — следующая страница; на последней — выход
         if [[ -z "$choice" ]]; then
@@ -647,7 +655,7 @@ jail_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 5
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1)
@@ -882,7 +890,7 @@ choose_jail() {
     ui_item 0 "Назад"
     echo
     ui_ask ${#jails[@]}
-    read -r choice
+    read_line choice
 
     [[ "$choice" =~ ^[0-9]+$ ]] || return 1
     (( choice == 0 )) && return 1
@@ -956,7 +964,7 @@ stats_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 2
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1) stats_overview ;;
@@ -1204,7 +1212,7 @@ value_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask $((total + 1))
-        read -r choice
+        read_line choice
 
         if [[ "$choice" == "0" ]]; then
             return 0
@@ -1254,7 +1262,7 @@ backend_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 4
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1|2|3|4)
@@ -1317,7 +1325,7 @@ recidive_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 2
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1)
@@ -1379,7 +1387,7 @@ settings_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 6
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1)
@@ -1442,7 +1450,7 @@ service_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 5
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1) restart_fail2ban; ui_pause ;;
@@ -1452,7 +1460,7 @@ service_menu() {
                 ;;
             3)
                 printf 'Остановить fail2ban? Защита перестанет работать. [y/N]: '
-                read -r ans
+                read_line ans
                 if [[ "$ans" == "y" || "$ans" == "Y" ]]; then
                     if systemctl stop fail2ban; then ui_ok "Сервис остановлен"; else ui_err "Не удалось остановить"; fi
                 else
@@ -1479,7 +1487,7 @@ unban_all() {
     local jail ip list n=0 ans
 
     printf 'Снять все баны во всех jail? [y/N]: '
-    read -r ans
+    read_line ans
     [[ "$ans" == "y" || "$ans" == "Y" ]] || { ui_info "Отменено"; return 0; }
 
     for jail in $(enabled_jails); do
@@ -1530,7 +1538,7 @@ unban_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 3
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1) unban_ip; ui_pause ;;
@@ -1603,7 +1611,7 @@ whitelist_clear() {
     local ans
 
     printf 'Очистить добавленные адреса? [y/N]: '
-    read -r ans
+    read_line ans
     [[ "$ans" == "y" || "$ans" == "Y" ]] || { ui_info "Отменено"; return 0; }
 
     remove_main_setting ignoreip
@@ -1624,7 +1632,7 @@ whitelist_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 4
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1) whitelist_show ;;
@@ -1684,12 +1692,12 @@ regex_test() {
         if [[ -n "$log" ]]; then
             printf ' Лог: %s\n\n' "$log"
             printf 'Enter — этот лог, или введите другой путь: '
-            read -r ans
+            read_line ans
             [[ -n "$ans" ]] && log=$ans
         else
             printf ' Лог: журнал systemd\n\n'
             printf 'Enter — проверить журнал, или введите путь к файлу: '
-            read -r ans
+            read_line ans
             log=${ans:-systemd-journal}
         fi
 
@@ -1735,7 +1743,7 @@ events_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 3
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1)
@@ -1801,7 +1809,7 @@ backup_restore() {
     ui_item 0 "Назад"
     echo
     ui_ask ${#files[@]}
-    read -r choice
+    read_line choice
 
     [[ "$choice" == "0" ]] && return 0
     [[ "$choice" =~ ^[0-9]+$ ]] || return 0
@@ -1809,7 +1817,7 @@ backup_restore() {
 
     f="${files[$((choice - 1))]}"
     printf '\nПерезаписать текущую конфигурацию из архива? [y/N]: '
-    read -r ans
+    read_line ans
     [[ "$ans" == "y" || "$ans" == "Y" ]] || { ui_info "Отменено"; return 0; }
 
     if tar xzf "$f" -C /; then
@@ -1840,7 +1848,7 @@ backup_menu() {
         ui_item 0 "Назад"
         echo
         ui_ask 3
-        read -r choice
+        read_line choice
 
         case "$choice" in
             1) backup_create; ui_pause ;;
@@ -1893,7 +1901,7 @@ show_menu() {
 # Основной цикл программы
 while true; do
     show_menu
-    read -r choice
+    read_line choice
 
     case "$choice" in
         1)

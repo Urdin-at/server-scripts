@@ -145,6 +145,9 @@ check_curl
 WORK_DIR=""
 trap 'rm -rf "${WORK_DIR:-}"' EXIT
 
+# Счётчик подряд неудачных загрузок списка: три попытки, затем выход
+FETCH_FAILS=0
+
 # Основной цикл меню
 while true; do
     # Загрузка списка скриптов
@@ -154,15 +157,26 @@ while true; do
         ui_err "ОШИБКА: Не удалось загрузить список скриптов."
         ui_err "Проверьте подключение к интернету и доступность сервера: $SERVER_URL"
         rm -rf "$WORK_DIR"
+        FETCH_FAILS=$((FETCH_FAILS + 1))
+        if (( FETCH_FAILS >= 3 )); then
+            ui_info "Проверьте переменную SERVER_URL в начале скрипта (сейчас: $SERVER_URL)."
+            exit 1
+        fi
         sleep 3
         continue
     fi
+
+    FETCH_FAILS=0
 
     # Проверка, что файл не пустой
     if [[ ! -s "$INDEX_FILE" ]]; then
         ui_err "ОШИБКА: Файл со списком скриптов пуст или недоступен."
         ui_err "Проверьте наличие файла index.txt на сервере: $SERVER_URL/index.txt"
         rm -rf "$WORK_DIR"
+        FETCH_FAILS=$((FETCH_FAILS + 1))
+        if (( FETCH_FAILS >= 3 )); then
+            exit 1
+        fi
         sleep 3
         continue
     fi
@@ -194,7 +208,11 @@ while true; do
 
     # Запрос выбора
     ui_ask "$total"
-    read -r choice
+    # Конец ввода (Ctrl+D, неинтерактивный запуск) — выходим, а не крутим меню
+    if ! IFS= read -r choice; then
+        printf '\n'
+        break
+    fi
 
     # Проверка выбора
     if [[ ! "$choice" =~ ^[0-9]+$ ]] || (( choice > total )); then
@@ -241,6 +259,9 @@ while true; do
 
     # Делаем скрипт исполняемым
     chmod +x "$SCRIPT_FILE"
+
+    # Адрес каталога скриптов: f2b.sh берёт оттуда дополнительные фильтры
+    export SCR_SERVER_URL="$SERVER_URL"
 
     # Выполняем скрипт; пауза — только если он завершился с ошибкой
     if ! bash "$SCRIPT_FILE"; then
