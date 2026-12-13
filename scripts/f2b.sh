@@ -412,7 +412,18 @@ enable_filter() {
         return 1
     fi
 
-    if [[ ! -e "$logpath" ]]; then
+    # logpath может быть шаблоном (например, /var/log/nginx/*access.log):
+    # проверяем, что по нему находится хотя бы один файл.
+    if [[ "$logpath" == *'*'* || "$logpath" == *'?'* || "$logpath" == *'['* ]]; then
+        local found
+        found=$(compgen -G "$logpath" 2>/dev/null | wc -l)
+        if (( found == 0 )); then
+            ui_err "По шаблону не найдено ни одного файла: $logpath"
+            ui_warn "Проверьте каталог логов — иначе fail2ban не запустит jail."
+            return 1
+        fi
+        ui_info "Шаблон покрывает файлов: $found"
+    elif [[ ! -e "$logpath" ]]; then
         ui_err "Файл лога не найден: $logpath"
         ui_warn "Укажите существующий лог — иначе fail2ban не запустит jail."
         return 1

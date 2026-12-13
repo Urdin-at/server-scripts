@@ -1,8 +1,8 @@
 # name|short|detail|logpath|port
-wordpress-login|WordPress: вход и XML-RPC|Ловит POST-запросы к /wp-login.php (200/403) и /xmlrpc.php (200) — брутфорс паролей. Успешный вход отдаёт 302 и не учитывается. Нужен access-лог веб-сервера (combined).|/var/log/nginx/access.log|http,https
-postfixadmin-login|PostfixAdmin: неудачный вход|Ловит POST-запросы к login.php/index.php PostfixAdmin с кодом 200; успешный вход отдаёт 302. Подходят адреса /postfixadmin/ и /pa/. Нужен access-лог веб-сервера.|/var/log/nginx/access.log|http,https
-roundcube-login|Roundcube: неудачный вход|Ловит POST-запросы с параметром _task=login и кодом 200; успешный вход отдаёт 302. Подходит для /webmail/, /roundcube/, /mail/.|/var/log/nginx/access.log|http,https
-bitrix-login|Bitrix: вход и сканеры|Ловит неудачные POST-входы в /bitrix/admin/ (200) и 404-запросы сканеров к служебным каталогам Bitrix (modules, components, tools и др.).|/var/log/nginx/access.log|http,https
+wordpress-login|WordPress: вход и XML-RPC|Ловит POST-запросы к /wp-login.php (200/403) и /xmlrpc.php (200) — брутфорс паролей. Успешный вход отдаёт 302 и не учитывается. Нужен access-лог веб-сервера (combined).|/var/log/nginx/*access.log|http,https
+postfixadmin-login|PostfixAdmin: неудачный вход|Ловит POST-запросы к login.php/index.php PostfixAdmin с кодом 200; успешный вход отдаёт 302. Подходят адреса /postfixadmin/ и /pa/. Нужен access-лог веб-сервера.|/var/log/nginx/*access.log|http,https
+roundcube-login|Roundcube: неудачный вход|Ловит POST-запросы с параметром _task=login и кодом 200; успешный вход отдаёт 302. Подходит для /webmail/, /roundcube/, /mail/.|/var/log/nginx/*access.log|http,https
+bitrix-login|Bitrix: вход и сканеры|Ловит неудачные POST-входы в /bitrix/admin/ (200) и 404-запросы сканеров к служебным каталогам Bitrix (modules, components, tools и др.).|/var/log/nginx/*access.log|http,https
 nextcloud-auth|Nextcloud: неудачный вход|Ловит строки "Login failed" и "Bruteforce attempt" в nextcloud.log (JSON). Укажите фактический путь к логу Nextcloud.|/var/log/nextcloud/nextcloud.log|http,https
 caddy-auth|Caddy: ответы 401/403|Ловит запросы с кодом 401/403 в JSON-логе Caddy — защита админок и API за Caddy.|/var/log/caddy/access.log|http,https
 gitea-auth|Gitea: неудачная аутентификация|Ловит "Failed authentication ... from IP" в логе Gitea. Подходит для Gitea и Forgejo.|/var/log/gitea/gitea.log|http,https
