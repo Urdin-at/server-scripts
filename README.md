@@ -184,6 +184,12 @@ SSH-ключ, пароль); блокировка и разблокировка;
 `scripts/f2b/index.txt` (на раздаче — `<адрес скриптов>/f2b/index.txt`)
 и сами конфиги. Своих адресов в скрипте нет. При ручном запуске задайте адрес сами:
 `SCR_SERVER_URL=https://ваш-домен/scripts ./f2b.sh`.
+
+Готовые фильтры в `scripts/f2b/`: `wordpress-login` (вход и XML-RPC), `postfixadmin-login`,
+`roundcube-login`, `bitrix-login` (вход в админку и сканеры), `nextcloud-auth`,
+`caddy-auth`, `gitea-auth`, `vaultwarden-auth`. Все они рассчитаны на access-лог
+веб-сервера в формате combined, кроме Nextcloud, Caddy, Gitea и Vaultwarden —
+те читают собственные логи приложений.
 **Требования:** `bash`, `curl`, права root; сам fail2ban устанавливается по выбору.
 
 ### nano.sh — настройка nano
