@@ -35,7 +35,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
 
-SCRIPT_VERSION="1.0"
+SCRIPT_VERSION="1.6"
 MGR_DIR="${RSN_MGR_DIR:-/etc/rsnapshot-manager}"
 SETTINGS_FILE="$MGR_DIR/settings.conf"
 SOURCES_FILE="$MGR_DIR/sources.list"   # старый формат, только для переноса
@@ -52,6 +52,7 @@ CHANGE_LOG="$LOG_DIR/changes.log"
 LOCK_FILE="$MGR_DIR/.lock"
 RSN_CONF="${RSN_CONF:-/etc/rsnapshot.conf}"
 CRON_FILE="${RSN_CRON:-/etc/cron.d/rsnapshot}"
+LOGROTATE_FILE="${RSN_LOGROTATE:-/etc/logrotate.d/rsnapshot-manager}"
 HISTORY_DIR="$MGR_DIR/history"
 HISTORY_INDEX="$HISTORY_DIR/index.tsv"
 LAST_CONF_INFO="$MGR_DIR/last-generated.tsv"   # время, путь, sha256
@@ -214,6 +215,29 @@ ensure_mgr_dir() {
     return 0
 }
 
+# logrotate_ensure — конфиг ротации журналов менеджера. Пишем только когда
+# содержимое отличается, чтобы не трогать файл зря.
+logrotate_ensure() {
+    local want
+    want="$LOG_DIR/*.log {
+    weekly
+    rotate 8
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    create 0600 root root
+}"
+    if [[ -f "$LOGROTATE_FILE" && "$(cat "$LOGROTATE_FILE" 2>/dev/null)" == "$want" ]]; then
+        return 0
+    fi
+    mkdir -p "$(dirname "$LOGROTATE_FILE")" 2>/dev/null || return 1
+    printf '%s\n' "$want" > "$LOGROTATE_FILE" || return 1
+    chmod 644 "$LOGROTATE_FILE" 2>/dev/null
+    return 0
+}
+
 # log_change СООБЩЕНИЕ — журнал изменений конфигурации и действий.
 log_change() {
     [[ "${LOG_SUPPRESS:-0}" == 1 ]] && return 0
@@ -285,11 +309,15 @@ state_set() {
 }
 
 backup_file() {
-    local f="$1" bak
+    local f="$1" bak old
     [[ -f "$f" ]] || return 0
     bak="${f}.bak.$(date +%Y%m%d%H%M%S)"
     cp -p "$f" "$bak" || { ui_err "Не удалось сделать бэкап $f"; return 1; }
     ui_ok "Бэкап: $bak"
+    # Держим пять последних копий, иначе в /etc/cron.d копится мусор.
+    while IFS= read -r old; do
+        rm -f "$old"
+    done < <(ls -1t "${f}".bak.* 2>/dev/null | tail -n +6)
     return 0
 }
 
@@ -630,17 +658,12 @@ hosts_migrate() {
 # ─────────────── SSH-ключи ───────────────
 
 key_path() {
-    case "$1" in
-        rsa)     printf '%s/.ssh/id_rsa' "$HOME" ;;
-        ed25519) printf '%s/.ssh/id_ed25519' "$HOME" ;;
-        *)       return 1 ;;
-    esac
+    printf '%s/.ssh/id_ed25519' "$HOME"
 }
 
 ensure_key() {
-    local type priv pub
-    type=$(settings_get ssh_key_type ed25519)
-    priv=$(key_path "$type") || { ui_err "Неизвестный тип ключа: $type"; return 1; }
+    local priv pub
+    priv=$(key_path)
     pub="${priv}.pub"
 
     if [[ -f "$priv" && -f "$pub" ]]; then
@@ -649,14 +672,10 @@ ensure_key() {
         return 0
     fi
 
-    ui_warn "Ключа $type нет."
-    confirm "Создать новый ключ $type без пароля (для cron)?" || return 1
+    ui_warn "Ключа $priv нет."
+    confirm "Создать новый ключ ed25519 без пароля (для cron)?" || return 1
     mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-    if [[ "$type" == "rsa" ]]; then
-        ssh-keygen -t rsa -b 4096 -f "$priv" -N "" -C "rsnapshot@$(hostname)" || return 1
-    else
-        ssh-keygen -t ed25519 -f "$priv" -N "" -C "rsnapshot@$(hostname)" || return 1
-    fi
+    ssh-keygen -t ed25519 -f "$priv" -N "" -C "rsnapshot@$(hostname)" || return 1
     chmod 600 "$priv"
     chmod 644 "$pub"
     ui_ok "Ключ создан: $priv"
@@ -664,9 +683,8 @@ ensure_key() {
 }
 
 copy_key() {
-    local type priv remote
-    type=$(settings_get ssh_key_type ed25519)
-    priv=$(key_path "$type") || return 1
+    local priv remote
+    priv=$(key_path)
     [[ -f "${priv}.pub" ]] || { ui_err "Нет открытого ключа ${priv}.pub"; return 1; }
 
     printf '%s' "${CYAN}Куда скопировать ключ (user@host): ${NC}"
@@ -687,36 +705,22 @@ copy_key() {
 }
 
 keys_menu() {
-    local c type
+    local c
     while :; do
         ui_title "Менеджер rsnapshot — SSH-ключи"
-        type=$(settings_get ssh_key_type ed25519)
-        ui_kv "Тип ключа" "$type"
-        ui_kv "Путь" "$(key_path "$type" 2>/dev/null || echo '—')"
+        ui_kv "Путь" "$(key_path)"
         echo
         ui_item 1 "Создать ключ (если нет)"
         ui_item 2 "Скопировать ключ на удалённый хост"
-        ui_item 3 "Сменить тип ключа (rsa/ed25519)"
-        ui_item 4 "Проверить вход на всех хостах"
+        ui_item 3 "Проверить вход на всех хостах"
         echo
         ui_item 0 "Назад"
-        ui_ask 4
+        ui_ask 3
         read_line c
         case "$c" in
             1) ui_title "SSH-ключи — создание ключа"; ensure_key; ui_pause ;;
             2) ui_title "SSH-ключи — копирование на хост"; copy_key; ui_pause ;;
             3)
-                ui_title "SSH-ключи — тип ключа"
-                printf '%s' "${CYAN}Тип (rsa/ed25519) [${type}]: ${NC}"
-                read_line c
-                if [[ "$c" == "rsa" || "$c" == "ed25519" ]]; then
-                    settings_set ssh_key_type "$c"
-                    ui_ok "Сохранено."
-                else
-                    ui_warn "Без изменений."
-                fi
-                ui_pause ;;
-            4)
                 ui_title "SSH-ключи — проверка входа на хостах"
                 if (( $(host_count) == 0 )); then
                     ui_warn "Хостов нет."
@@ -994,73 +998,6 @@ schedule_parse_time() {
     printf '%d %d' "$((10#${BASH_REMATCH[2]}))" "$((10#${BASH_REMATCH[1]}))"
 }
 
-schedule_alpha_edit() {
-    local v n unit expr cur
-    cur=$(settings_get cron_alpha "$(cron_default alpha)")
-    ui_title "alpha — интервал"
-    ui_kv "Сейчас" "$(cron_human "$cur")"
-    echo
-    ui_info "Допустимо: 5, 10, 15, 20, 30 минут или 1, 2, 3, 4, 6, 8, 12 часов."
-    ui_info "Интервал должен укладываться в сутки целое число раз."
-    echo
-    printf '%s' "${CYAN}Интервал, например 15м или 4ч (пусто — отмена): ${NC}"
-    read_line v
-    [[ -z "$v" ]] && { ui_warn "Отменено."; ui_pause; return 0; }
-    v=${v// /}
-    unit=""
-    case "$v" in
-        *[чhЧ]) unit=h; n=${v%[чhЧ]} ;;
-        *[мmМ]) unit=m; n=${v%[мmМ]} ;;
-        *)      n="$v" ;;
-    esac
-    if ! [[ "$n" =~ ^[0-9]+$ ]]; then
-        ui_err "Нужно число минут или часов."; ui_pause; return 0
-    fi
-    n=$((10#$n))
-    if [[ -z "$unit" ]]; then
-        if schedule_in_list "$n" "5 10 15 20 30"; then
-            unit=m
-        elif schedule_in_list "$n" "1 2 3 4 6 8 12"; then
-            unit=h
-        else
-            ui_err "Недопустимый интервал. Минуты: 5, 10, 15, 20, 30; часы: 1, 2, 3, 4, 6, 8, 12 (для часов добавьте «ч»)."
-            ui_pause
-            return 0
-        fi
-    fi
-    if [[ "$unit" == "m" ]]; then
-        if ! schedule_in_list "$n" "5 10 15 20 30"; then
-            ui_err "Минуты: только 5, 10, 15, 20 или 30."; ui_pause; return 0
-        fi
-        expr="*/$n * * * *"
-    else
-        if ! schedule_in_list "$n" "1 2 3 4 6 8 12"; then
-            ui_err "Часы: только 1, 2, 3, 4, 6, 8 или 12."; ui_pause; return 0
-        fi
-        expr="0 */$n * * *"
-    fi
-    schedule_save alpha "$expr"
-    ui_pause
-}
-
-schedule_beta_edit() {
-    local v t cur_expr expr
-    cur_expr=$(settings_get cron_beta "$(cron_default beta)")
-    ui_title "beta — время запуска"
-    ui_kv "Сейчас" "$(cron_human "$cur_expr")"
-    echo
-    printf '%s' "${CYAN}Время ЧЧ:ММ [$(schedule_current_time beta)]: ${NC}"
-    read_line v
-    [[ -z "$v" ]] && { ui_warn "Отменено."; ui_pause; return 0; }
-    if ! t=$(schedule_parse_time "$v"); then
-        ui_err "Неверное время, нужно ЧЧ:ММ (00:00–23:59)."; ui_pause; return 0
-    fi
-    expr="$t * * *"
-    schedule_save beta "$expr"
-    ui_pause
-}
-
-# Приводит день недели к 0–6; понимает 0–7, пн..вс.
 schedule_dow() {
     local d="${1,,}"
     case "$d" in
@@ -1073,59 +1010,6 @@ schedule_dow() {
         6|сб|сб.|sat)   printf '6'; return 0 ;;
         *) return 1 ;;
     esac
-}
-
-schedule_gamma_edit() {
-    local v d t list="" part expr cur_expr
-    cur_expr=$(settings_get cron_gamma "$(cron_default gamma)")
-    ui_title "gamma — день недели и время"
-    ui_kv "Сейчас" "$(cron_human "$cur_expr")"
-    echo
-    printf '%s' "${CYAN}День недели (0–6 или пн,вт,ср,чт,пт,сб,вс; можно список через запятую) [вс]: ${NC}"
-    read_line v
-    [[ -z "$v" ]] && { ui_warn "Отменено."; ui_pause; return 0; }
-    local IFS=','
-    for part in $v; do
-        part=${part// /}
-        if ! d=$(schedule_dow "$part"); then
-            ui_err "Не понял день недели: $part"; ui_pause; return 0
-        fi
-        [[ ",$list," == *",$d,"* ]] || list+="${list:+,}$d"
-    done
-    unset IFS
-    printf '%s' "${CYAN}Время ЧЧ:ММ [$(schedule_current_time gamma)]: ${NC}"
-    read_line v
-    [[ -z "$v" ]] && { ui_warn "Отменено."; ui_pause; return 0; }
-    if ! t=$(schedule_parse_time "$v"); then
-        ui_err "Неверное время, нужно ЧЧ:ММ (00:00–23:59)."; ui_pause; return 0
-    fi
-    expr="$t * * $list"
-    schedule_save gamma "$expr"
-    ui_pause
-}
-
-schedule_delta_edit() {
-    local v d t expr cur_expr
-    cur_expr=$(settings_get cron_delta "$(cron_default delta)")
-    ui_title "delta — число месяца и время"
-    ui_kv "Сейчас" "$(cron_human "$cur_expr")"
-    echo
-    printf '%s' "${CYAN}Число месяца 1–31 (пусто — отмена): ${NC}"
-    read_line v
-    [[ -z "$v" ]] && { ui_warn "Отменено."; ui_pause; return 0; }
-    if ! [[ "$v" =~ ^[0-9]+$ ]] || (( 10#$v < 1 || 10#$v > 31 )); then
-        ui_err "Нужно число от 1 до 31."; ui_pause; return 0
-    fi
-    d=$((10#$v))
-    printf '%s' "${CYAN}Время ЧЧ:ММ [$(schedule_current_time delta)]: ${NC}"
-    read_line v
-    [[ -z "$v" ]] && { ui_warn "Отменено."; ui_pause; return 0; }
-    if ! t=$(schedule_parse_time "$v"); then
-        ui_err "Неверное время, нужно ЧЧ:ММ (00:00–23:59)."; ui_pause; return 0
-    fi
-    expr="$t $d * *"
-    schedule_save delta "$expr"
-    ui_pause
 }
 
 schedule_level_menu() {
@@ -1283,11 +1167,15 @@ rsnapshot_bin() {
     command -v rsnapshot 2>/dev/null || true
 }
 
-config_test() {
-    local bin
+config_test_file() {   # путь → rc: rsnapshot configtest на произвольном файле
+    local bin file="$1"
     bin=$(rsnapshot_bin)
     [[ -n "$bin" ]] || { ui_warn "rsnapshot не установлен."; return 1; }
-    "$bin" -c "$RSN_CONF" configtest
+    "$bin" -c "$file" configtest
+}
+
+config_test() {
+    config_test_file "$RSN_CONF"
 }
 
 conf_render() {
@@ -1369,7 +1257,9 @@ conf_render() {
 }
 
 generate_conf() {
-    local tmp diff_out cur last
+    local tmp diff_out cur last root out src err conf_status
+    conf_status="(configtest пройден)"
+    root=$(settings_get snapshot_root /var/backups/rsnapshot/)
     tmp=$(mktemp) || return 1
     conf_render > "$tmp"
 
@@ -1398,6 +1288,36 @@ generate_conf() {
     fi
 
     confirm "Записать в $RSN_CONF?" || { rm -f "$tmp"; return 0; }
+
+    # Проверяем новый конфиг до замены боевого: битый файл не должен
+    # оставаться на месте рабочего.
+    if [[ -n "$(rsnapshot_bin)" ]]; then
+        ui_info "configtest (до записи):"
+        out=$(config_test_file "$tmp" 2>&1)
+        if (( $? != 0 )); then
+            printf '%s\n' "$out"
+            # rsnapshot печатает на каждый недоступный источник две строки
+            # ERROR, плюс четыре служебные. Всё прочее — ошибка конфига.
+            src=$(grep -c 'Source directory' <<<"$out")
+            err=$(grep -c '^ERROR' <<<"$out")
+            if (( src > 0 && err == 2 * src + 4 )); then
+                ui_warn "Источники сейчас недоступны — синтаксис конфига верен."
+                confirm "Записать конфиг, несмотря на недоступные источники?" \
+                    || { rm -f "$tmp"; ui_info "Запись отменена, $RSN_CONF не изменён."; return 1; }
+                conf_status="(записан без проверки источников)"
+            else
+                rm -f "$tmp"
+                ui_err "Новый конфиг не прошёл configtest — $RSN_CONF не изменён."
+                return 1
+            fi
+        else
+            printf '%s\n' "$out"
+        fi
+    else
+        ui_warn "rsnapshot не установлен — проверка configtest пропущена."
+        conf_status="(configtest пропущен: rsnapshot не установлен)"
+    fi
+
     mkdir -p "$(dirname "$RSN_CONF")" 2>/dev/null
     if [[ -f "$RSN_CONF" ]]; then
         cur=$(conf_hash "$RSN_CONF")
@@ -1407,17 +1327,14 @@ generate_conf() {
             ui_info "Файл правился вручную — его копия сохранена в истории."
         fi
     fi
-    mv "$tmp" "$RSN_CONF" || { ui_err "Не удалось записать $RSN_CONF"; return 1; }
+    mv "$tmp" "$RSN_CONF" || { rm -f "$tmp"; ui_err "Не удалось записать $RSN_CONF"; return 1; }
     chmod 600 "$RSN_CONF"
     history_add "$RSN_CONF" generated
     printf '%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$RSN_CONF" "$(conf_hash "$RSN_CONF")" > "$LAST_CONF_INFO"
     chmod 600 "$LAST_CONF_INFO"
     log_change "конфиг сгенерирован: $RSN_CONF (хостов: $(host_count))"
-    ui_ok "Записано: $RSN_CONF"
-
-    ui_info "configtest:"
-    config_test
-    return $?
+    ui_ok "Записано: $RSN_CONF $conf_status"
+    return 0
 }
 
 # ─────────────── Состояние и диагностика ───────────────
@@ -1528,6 +1445,11 @@ diagnostics() {
     else
         mark_ok "журнал: $logfile"
     fi
+    if [[ -f "$LOGROTATE_FILE" ]]; then
+        mark_ok "ротация журналов: $LOGROTATE_FILE"
+    else
+        mark_warn "ротация журналов не настроена: $LOGROTATE_FILE"
+    fi
 
     echo
     ui_info "== Источники =="
@@ -1571,8 +1493,8 @@ diagnostics() {
 
 # ─────────────── Запуск ───────────────
 
-hooks_run() {
-    local phase="$1" line cmd
+hooks_run() {   # фаза → 0, если все хуки фазы выполнены
+    local phase="$1" line cmd rc=0
     if [[ -f "$HOOKS_FILE" ]]; then
         while IFS= read -r line; do
             [[ -z "$line" || "$line" =~ ^# ]] && continue
@@ -1580,10 +1502,13 @@ hooks_run() {
             cmd="${line#*:}"
             [[ -z "$cmd" ]] && continue
             ui_info "Хук [$phase]: $cmd"
-            bash -c "$cmd" || ui_warn "Хук завершился с ошибкой."
+            if ! bash -c "$cmd"; then
+                ui_warn "Хук [$phase] завершился с ошибкой."
+                rc=1
+            fi
         done < "$HOOKS_FILE"
     fi
-    return 0
+    return $rc
 }
 
 
@@ -1644,7 +1569,11 @@ run_backup() {
     [[ "$mode" == "dry" ]] && args+=(-t)
     args+=(-v "$level")
 
-    hooks_run pre
+    if [[ "$mode" == "real" ]]; then
+        hooks_run pre || { ui_err "Pre-хук завершился с ошибкой — бэкап не запущен."; return 1; }
+    else
+        ui_info "Dry-run: хуки пропущены."
+    fi
     ui_info "rsnapshot ${args[*]}"
     "$(rsnapshot_bin)" "${args[@]}" 2>&1 | tee -a "$logfile"
     rc=${PIPESTATUS[0]}
@@ -1661,7 +1590,7 @@ run_backup() {
     else
         (( rc == 0 )) && mark_ok "Dry-run прошёл." || mark_bad "Dry-run: код $rc."
     fi
-    hooks_run post
+    [[ "$mode" == "real" ]] && hooks_run post
     return 0
 }
 
@@ -1746,23 +1675,6 @@ do_restore() {
 }
 
 # ─────────────── Cron ───────────────
-
-cron_show() {
-    if [[ -f "$CRON_FILE" ]]; then
-        ui_info "Содержимое $CRON_FILE:"
-        sed -n '1,20p' "$CRON_FILE"
-    else
-        ui_warn "Cron-задача отсутствует."
-    fi
-    local lvl off_list=""
-    for lvl in "${LEVELS[@]}"; do
-        case "$(settings_get "cron_$lvl" "$(cron_default "$lvl")")" in
-            ""|off|OFF|no|none) off_list+="$lvl " ;;
-        esac
-    done
-    [[ -n "$off_list" ]] && ui_warn "Выключены уровни: ${off_list% }"
-    return 0
-}
 
 cron_write() {
     local tmp bin lvl sched
@@ -2467,6 +2379,7 @@ delete_host_backups() {
             printf '%s' "${CYAN}Номер папки (0 — отмена): ${NC}"
             read_line f
             [[ "$f" =~ ^[0-9]+$ ]] || { ui_warn "Нужен номер."; return 0; }
+            f=$((10#$f))
             (( f == 0 )) && return 0
             (( f <= ${#folders[@]} )) || { ui_warn "Нет такой папки."; return 0; }
             folder="${folders[$((f - 1))]}"
@@ -2554,10 +2467,6 @@ maintenance_menu() {
 # ─────────────── Управление сервисом ───────────────
 
 cron_active() { systemctl is-active --quiet cron 2>/dev/null; }
-cron_enabled() { systemctl is-enabled --quiet cron 2>/dev/null; }
-
-
-# Пояснения к параметрам rsnapshot.conf
 conf_param_desc() {
     case "$1" in
         config_version)   printf 'версия формата файла (обязательный параметр)' ;;
@@ -2788,9 +2697,8 @@ total_folders() {
 }
 
 host_default_pub() {
-    local type priv
-    type=$(settings_get ssh_key_type ed25519)
-    priv=$(key_path "$type" 2>/dev/null) || return 1
+    local priv
+    priv=$(key_path) || return 1
     [[ -f "${priv}.pub" ]] || return 1
     printf '%s' "${priv}.pub"
 }
@@ -2980,7 +2888,8 @@ host_folders_delete() {
     if ! [[ "$n" =~ ^[0-9]+$ ]] || (( 10#$n < 1 || 10#$n > total )); then
         ui_err "Нет такого номера."; return 1
     fi
-    confirm "Удалить ${HOST_FOLDERS[$((10#$n - 1))]}?" || return 0
+    n=$((10#$n))
+    confirm "Удалить ${HOST_FOLDERS[$((n - 1))]}?" || return 0
     unset 'HOST_FOLDERS[n-1]'
     HOST_FOLDERS=("${HOST_FOLDERS[@]}")
     host_folders_save "$HOST_ID"
@@ -3474,5 +3383,6 @@ if [[ "${RSN_NO_LOCK:-0}" != "1" ]]; then
 fi
 
 require_root || exit 1
+logrotate_ensure >/dev/null 2>&1 || true
 conf_startup_check
 main_menu
